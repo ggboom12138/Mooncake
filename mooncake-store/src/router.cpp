@@ -33,6 +33,10 @@ DiskRouter::DiskRouter(const std::vector<std::string>& paths,
         devices_.push_back(dev.value_or("unknown"));
     }
 
+    // Create the metrics publisher.
+    metrics_ = std::make_unique<DiskScorerMetrics>();
+    metrics_->Init(paths_, devices_);
+
     // One collector and one smoothing chain per disk.
     for (const auto& path : paths_) {
         collectors_.push_back(
@@ -191,6 +195,25 @@ void DiskRouter::CollectAndScore() {
         scores_[i] = smoothed;
         coverages_[i] = result.coverage;
         disk_temps_[i] = all_raw[i].disk_temp_c;
+    }
+
+    // Compute weights for the pick_weight metric.
+    const auto weights = WeightsLocked();
+
+    // Publish metrics for each disk (outside the lock scope would
+    // be ideal, but the metrics publisher is single-threaded from
+    // this collection thread only).
+    if (metrics_) {
+        for (size_t i = 0; i < paths_.size(); ++i) {
+            metrics_->PublishScoring(
+                i, scores_[i],
+                static_cast<double>(Aggregate(all_subscores[i]).score),
+                coverages_[i],
+                coverages_[i] < kMinCoverage,
+                weights[i],
+                all_subscores[i]);
+            metrics_->PublishRaw(i, all_raw[i]);
+        }
     }
 }
 

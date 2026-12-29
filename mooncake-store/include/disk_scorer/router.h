@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "disk_scorer/collector.h"
+#include "disk_scorer/metrics.h"
 #include "disk_scorer/scorer.h"
 
 namespace mooncake {
@@ -119,6 +120,9 @@ class DiskRouter {
 
     // One smoothing chain per disk.
     std::vector<Smoother> smoothers_;
+
+    // Metrics publisher (26 Prometheus definitions).
+    std::unique_ptr<DiskScorerMetrics> metrics_;
 
     // Per-disk state, guarded by the mutex.
     mutable std::mutex mutex_;
