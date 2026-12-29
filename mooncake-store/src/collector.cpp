@@ -4,14 +4,17 @@
 #include "disk_scorer/collector.h"
 
 #include <dirent.h>
+#include <limits.h>
 #include <sys/statvfs.h>
 
 #include <glog/logging.h>
 
-#include <atomic>
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <thread>
@@ -266,22 +269,22 @@ RawMetrics MetricCollector::ReadIoRates() {
     if (elapsed <= 0.0) return raw;
 
     // Compute deltas.
-    const int64_t d_read_ios = (*stats)["read_ios"] -
-        (*prev_stats_)["read_ios"];
-    const int64_t d_read_sectors = (*stats)["read_sectors"] -
-        (*prev_stats_)["read_sectors"];
-    const int64_t d_read_ms = (*stats)["read_ms"] -
-        (*prev_stats_)["read_ms"];
-    const int64_t d_write_ios = (*stats)["write_ios"] -
-        (*prev_stats_)["write_ios"];
-    const int64_t d_write_sectors = (*stats)["write_sectors"] -
-        (*prev_stats_)["write_sectors"];
-    const int64_t d_write_ms = (*stats)["write_ms"] -
-        (*prev_stats_)["write_ms"];
-    const int64_t d_io_ms = (*stats)["io_ms"] -
-        (*prev_stats_)["io_ms"];
-    const int64_t d_weighted_ms = (*stats)["weighted_ms"] -
-        (*prev_stats_)["weighted_ms"];
+    const int64_t d_read_ios =
+        stats->at("read_ios") - prev_stats_->at("read_ios");
+    const int64_t d_read_sectors =
+        stats->at("read_sectors") - prev_stats_->at("read_sectors");
+    const int64_t d_read_ms =
+        stats->at("read_ms") - prev_stats_->at("read_ms");
+    const int64_t d_write_ios =
+        stats->at("write_ios") - prev_stats_->at("write_ios");
+    const int64_t d_write_sectors =
+        stats->at("write_sectors") - prev_stats_->at("write_sectors");
+    const int64_t d_write_ms =
+        stats->at("write_ms") - prev_stats_->at("write_ms");
+    const int64_t d_io_ms =
+        stats->at("io_ms") - prev_stats_->at("io_ms");
+    const int64_t d_weighted_ms =
+        stats->at("weighted_ms") - prev_stats_->at("weighted_ms");
 
     // Bandwidth (MB/s).  512 bytes per sector.
     raw.r_bw_mbs = static_cast<double>(d_read_sectors) * 512.0 /
