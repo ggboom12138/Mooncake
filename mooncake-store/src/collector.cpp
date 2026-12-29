@@ -30,6 +30,8 @@ namespace mooncake {
 
 // Lesson from LMCache bug 20/21/22: use /sys/dev/block (handles
 // LVM and device-mapper), and pass /dev/<name> to smartctl.
+// LVM volumes resolve through /sys/block/dm-N/slaves/ to the
+// underlying physical device (e.g. dm-0 -> sda3 -> sda).
 std::optional<std::string> FindBlockDevice(
     const std::string& mount_path) {
     struct stat st;
@@ -40,7 +42,7 @@ std::optional<std::string> FindBlockDevice(
         std::to_string(major(st.st_dev)) + ":" +
         std::to_string(minor(st.st_dev));
 
-    // Follow the symlink chain (dm -> physical device).
+    // Follow the symlink chain.
     char resolved[PATH_MAX];
     if (realpath(sysfs_path.c_str(), resolved) == nullptr) {
         return std::nullopt;
@@ -52,29 +54,54 @@ std::optional<std::string> FindBlockDevice(
     if (pos == std::string::npos) return std::nullopt;
     std::string name = path.substr(pos + 1);
 
-    // For partitions (e.g. sda3 or nvme0n1p3), resolve to the
-    // parent disk: strip the last partition suffix.
-    // NVMe: nvme0n1p3 -> nvme0n1
-    if (name.find("nvme") == 0) {
-        const size_t p = name.rfind('p');
-        if (p != std::string::npos && p > 0) {
-            // Check that what follows 'p' is all digits.
-            bool digits = true;
-            for (size_t i = p + 1; i < name.size(); ++i) {
-                if (!isdigit(name[i])) { digits = false; break; }
-            }
-            if (digits) name = name.substr(0, p);
+    // Follow device-mapper slaves to the physical device.
+    // Example: mount on dm-0, slaves contains "sda3" -> sda.
+    // Nested LVM (dm on dm) follows the chain until a non-dm
+    // device is found.
+    int dm_depth = 0;
+    while (name.find("dm-") == 0 && dm_depth < 8) {
+        const std::string slaves_dir =
+            "/sys/block/" + name + "/slaves";
+        DIR* dir = opendir(slaves_dir.c_str());
+        if (!dir) break;  // no slaves — use the dm name as-is
+        struct dirent* entry;
+        std::string first_slave;
+        while ((entry = readdir(dir)) != nullptr) {
+            if (entry->d_name[0] == '.') continue;
+            first_slave = entry->d_name;
+            break;
         }
-    } else {
-        // SATA/SCSI: sda3 -> sda (strip trailing digits, but not
-        // if the name is all digits like "0:0" from a mapper).
-        const size_t last_non_digit = name.find_last_not_of("0123456789");
-        if (last_non_digit != std::string::npos &&
-            last_non_digit + 1 < name.size()) {
-            const std::string base = name.substr(0, last_non_digit + 1);
-            // Only strip if the base is a known device prefix.
-            if (!base.empty() && isalpha(base[0])) {
-                name = base;
+        closedir(dir);
+        if (first_slave.empty()) break;
+        name = first_slave;
+        ++dm_depth;
+    }
+
+    // Strip partition suffix to get the parent disk.
+    // dm-N names are kept whole (the "N" is part of the device
+    // name, not a partition number).
+    if (name.find("dm-") != 0) {
+        if (name.find("nvme") == 0) {
+            // nvme0n1p3 -> nvme0n1 (strip at the last 'p' that is
+            // followed by only digits).
+            const size_t p = name.rfind('p');
+            if (p != std::string::npos && p > 4) {
+                bool all_digits = true;
+                for (size_t i = p + 1; i < name.size(); ++i) {
+                    if (!isdigit(name[i])) { all_digits = false; break; }
+                }
+                if (all_digits) name = name.substr(0, p);
+            }
+        } else if (isalpha(name[0]) && name.size() > 1) {
+            // sda3 -> sda, sdb1 -> sdb (strip trailing digits, but
+            // only if the remaining part ends in a letter — "sd"
+            // followed by "a" then "3" gives "sda", not "sd").
+            const size_t last_alpha =
+                name.find_last_not_of("0123456789");
+            if (last_alpha != std::string::npos &&
+                last_alpha + 1 < name.size() &&
+                isalpha(name[last_alpha])) {
+                name = name.substr(0, last_alpha + 1);
             }
         }
     }
