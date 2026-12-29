@@ -183,7 +183,9 @@ set(MOONCAKE_STORE_CLIENT_SOURCES
     # The native ABI is also used by external Rust builds without WITH_STORE_RUST.
     ../rust/native/master_rpc.cpp
     memory_alloc.cpp
-    ssd_register_client.cpp)
+    ssd_register_client.cpp
+    scorer.cpp
+    router.cpp)
 
 # Memory-heavy client TUs compiled in heavy_compile_pool.
 set(MOONCAKE_STORE_CLIENT_HEAVY_SOURCES

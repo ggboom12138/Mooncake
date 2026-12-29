@@ -38,6 +38,9 @@ function(add_ha_test name)
 endfunction()
 
 add_store_test(buffer_allocator_test buffer_allocator_test.cpp)
+add_store_test(disk_scorer_curves_test disk_scorer_curves_test.cpp)
+add_store_test(disk_scorer_scoring_test disk_scorer_scoring_test.cpp)
+add_store_test(disk_scorer_router_test disk_scorer_router_test.cpp)
 add_store_test(engram_coordinator_test engram_coordinator_test.cpp)
 add_store_test(
   master_rpc_contract_and_siblings_test
