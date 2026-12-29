@@ -279,9 +279,9 @@ TEST(TierScore, MissingReadingIsNull) {
 }
 
 TEST(TierScore, WriteLatencyTable) {
-    EXPECT_DOUBLE_EQ(*TierScore(0.02, kWWriteLatTiers), 1.00);
-    EXPECT_NEAR(*TierScore(0.05, kWWriteLatTiers), 0.85, 1e-9);
-    EXPECT_DOUBLE_EQ(*TierScore(10.0, kWWriteLatTiers), 0.00);
+    EXPECT_DOUBLE_EQ(*TierScore(0.02, kWriteLatTiers), 1.00);
+    EXPECT_NEAR(*TierScore(0.05, kWriteLatTiers), 0.85, 1e-9);
+    EXPECT_DOUBLE_EQ(*TierScore(10.0, kWriteLatTiers), 0.00);
 }
 
 TEST(TierScore, ReadIopsTableUsesItsOwnTiers) {

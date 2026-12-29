@@ -5,7 +5,10 @@
 
 #include <dirent.h>
 #include <limits.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/sysmacros.h>
+#include <unistd.h>
 
 #include <glog/logging.h>
 
@@ -13,8 +16,8 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
-#include <cstring>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <thread>
