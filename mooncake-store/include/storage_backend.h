@@ -23,6 +23,7 @@
 #include "config/bucket_backend_config.h"
 #include "config/file_per_key_config.h"
 #include "config/offset_allocator_backend_config.h"
+#include "disk_scorer/router.h"
 #include "file_interface.h"
 #include "mutex.h"
 #include "offset_allocator/offset_allocator.h"
@@ -1629,6 +1630,13 @@ class BucketStorageBackend : public StorageBackendInterface {
     // Round-robin cursor for write admission: the disk to try first on the
     // next write.
     int rr_cursor_ GUARDED_BY(mutex_) = 0;
+    // SSD state-aware disk router (optional; enabled by
+    // MOONCAKE_SSD_STATE_ENABLED=true). When active, the write
+    // admission starting point comes from a beta-weighted random
+    // sample over disk health scores instead of rr_cursor_.
+    std::unique_ptr<DiskRouter> disk_router_;
+    std::mt19937_64 router_rng_{std::random_device{}()};
+    bool state_aware_enabled_ = false;
     ShardedMap<std::string, StorageObjectMetadata> GUARDED_BY(mutex_)
         object_bucket_map_;
     // Reserved key sets stay global: key uniqueness is a property of the whole

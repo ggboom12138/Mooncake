@@ -1799,9 +1799,48 @@ BucketStorageBackend::BucketStorageBackend(
         disks_[i].max_total_size =
             use_per_disk ? per_disk[i] : bucket_backend_config_.max_total_size;
     }
+
+    // SSD state-aware selection (opt-in via MOONCAKE_SSD_STATE_ENABLED).
+    // Creates a DiskRouter that scores each disk by SMART/sysfs/statvfs
+    // health and steers writes toward the healthiest ones. Requires
+    // at least 2 disks; falls back to round-robin on any failure.
+    const char* state_aware_env = getenv("MOONCAKE_SSD_STATE_ENABLED");
+    if (state_aware_env && disk_paths_.size() >= 2 &&
+        (std::string(state_aware_env) == "1" ||
+         std::string(state_aware_env) == "true")) {
+        try {
+            DiskRouterConfig router_config;
+            const char* interval_env =
+                getenv("MOONCAKE_SSD_STATE_INTERVAL");
+            if (interval_env) {
+                router_config.score_interval_seconds =
+                    std::stod(interval_env);
+            }
+            const char* beta_env = getenv("MOONCAKE_SSD_STATE_BETA");
+            if (beta_env) {
+                router_config.beta = std::stod(beta_env);
+            }
+            disk_router_ = std::make_unique<DiskRouter>(
+                disk_paths_, router_config);
+            state_aware_enabled_ = true;
+            LOG(INFO) << "SSD state-aware disk selection enabled for "
+                      << disk_paths_.size() << " disks";
+        } catch (const std::exception& e) {
+            LOG(WARNING) << "SSD state-aware selection failed to initialize: "
+                        << e.what() << "; using round-robin";
+            disk_router_.reset();
+            state_aware_enabled_ = false;
+        }
+    }
 }
 
 BucketStorageBackend::~BucketStorageBackend() {
+    // Stop the state-aware router before other cleanup (LMCache
+    // lesson 18: the background thread must be explicitly stopped).
+    if (disk_router_) {
+        disk_router_->Close();
+        disk_router_.reset();
+    }
     StopOffloadWorkers();
     if (disk_io_pool_) {
         disk_io_pool_->stop();
@@ -3190,6 +3229,12 @@ tl::expected<void, ErrorCode> BucketStorageBackend::Init() {
                 std::max<size_t>(4, disk_paths_.size() * 2), 16);
             disk_io_pool_ = std::make_unique<ThreadPool>(workers);
         }
+        // Start the state-aware router's background collection
+        // thread (LMCache lesson 18: this must happen in Init(),
+        // not just in the constructor).
+        if (disk_router_) {
+            disk_router_->Start();
+        }
         initialized_.store(true, std::memory_order_release);
     } catch (const std::exception& e) {
         LOG(ERROR) << "Bucket storage backend initialize error: " << e.what()
@@ -4256,8 +4301,16 @@ BucketStorageBackend::PrepareEviction(
     const bool eviction_enabled =
         bucket_backend_config_.eviction_policy != BucketEvictionPolicy::NONE;
 
+    // State-aware selection: the walk starts from a beta-weighted
+    // random sample of disk health scores instead of the rr_cursor_.
+    // The capacity-aware fallback (try each disk in order from the
+    // starting point) is preserved unchanged.
+    const int start_index = (state_aware_enabled_ && disk_router_)
+        ? disk_router_->SelectDisk(router_rng_)
+        : rr_cursor_;
+
     for (int step = 0; step < disk_count; ++step) {
-        const int index = (rr_cursor_ + step) % disk_count;
+        const int index = (start_index + step) % disk_count;
         const auto& disk = disks_[index];
         // A disk whose whole quota cannot hold the bucket never qualifies, no
         // matter how much eviction would free.
@@ -4277,7 +4330,11 @@ BucketStorageBackend::PrepareEviction(
         auto result = PrepareEvictionOnDiskLocked(required_size, write_keys,
                                                   index, excluded, files);
         if (!result && result.error() == ErrorCode::NO_AVAILABLE_DISK) continue;
-        rr_cursor_ = (index + 1) % disk_count;
+        // Advance the round-robin cursor only in the round-robin
+        // mode; the state-aware router re-randomizes each call.
+        if (!state_aware_enabled_) {
+            rr_cursor_ = (index + 1) % disk_count;
+        }
         return result;
     }
     return tl::make_unexpected(ErrorCode::NO_AVAILABLE_DISK);
