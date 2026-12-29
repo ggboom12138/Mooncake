@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Implementation of the disk scorer metrics publisher.
+// Standalone version using glog; the full ylt::metric integration
+// follows the SsdMetric pattern when built through Mooncake's
+// cmake system.
 
 #include "disk_scorer/metrics.h"
 
-#include <ylt/util/ylt.hpp>
+#include <glog/logging.h>
 
 #include <sstream>
 
