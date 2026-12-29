@@ -185,7 +185,8 @@ set(MOONCAKE_STORE_CLIENT_SOURCES
     memory_alloc.cpp
     ssd_register_client.cpp
     scorer.cpp
-    router.cpp)
+    router.cpp
+    collector.cpp)
 
 # Memory-heavy client TUs compiled in heavy_compile_pool.
 set(MOONCAKE_STORE_CLIENT_HEAVY_SOURCES

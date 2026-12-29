@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <memory>
 #include <mutex>
 #include <numeric>
 
@@ -24,6 +25,21 @@ DiskRouter::DiskRouter(const std::vector<std::string>& paths,
             "state-aware selection requires at least 2 paths, got " +
             std::to_string(paths_.size()));
     }
+
+    // Device discovery per path (lesson from LMCache bugs 20-22:
+    // /sys/dev/block handles LVM and device-mapper).
+    for (const auto& path : paths_) {
+        const auto dev = FindBlockDevice(path);
+        devices_.push_back(dev.value_or("unknown"));
+    }
+
+    // One collector and one smoothing chain per disk.
+    for (const auto& path : paths_) {
+        collectors_.push_back(
+            std::make_unique<MetricCollector>(path));
+    }
+    smoothers_.resize(paths_.size());
+
     scores_.resize(paths_.size(), 0.0);
     coverages_.resize(paths_.size(), 0.0);
     disk_temps_.resize(paths_.size(), std::nullopt);
@@ -101,15 +117,86 @@ void DiskRouter::Close() {
     }
 }
 
+// -----------------------------------------------------------------
+// Collection loop
+// -----------------------------------------------------------------
+
 void DiskRouter::RunCollectionLoop() {
-    // Placeholder: the real collection loop will call the
-    // collector, apply curves, aggregate, smooth, and update
-    // state.  For now this just waits so tests can inject scores.
+    // Lesson from LMCache bug 18: this thread must be started from
+    // the backend's Init(); the router does not start itself.
     while (!stop_flag_.load()) {
-        std::this_thread::sleep_for(
-            std::chrono::duration<double>(config_.score_interval_seconds));
+        CollectAndScore();
+        // Wait for the score interval or stop, whichever comes
+        // first.
+        const auto deadline =
+            std::chrono::steady_clock::now() +
+            std::chrono::duration<double>(config_.score_interval_seconds);
+        while (!stop_flag_.load() &&
+               std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
     }
 }
+
+void DiskRouter::CollectAndScore() {
+    // Collect raw metrics from every disk.
+    std::vector<std::map<std::string, std::optional<double>>>
+        all_subscores;
+    std::vector<RawMetrics> all_raw(paths_.size());
+
+    for (size_t i = 0; i < paths_.size(); ++i) {
+        all_raw[i] = collectors_[i]->Collect(config_.enable_temp);
+
+        // Apply curves to raw metrics.
+        std::map<std::string, std::optional<double>> subscores;
+
+        subscores["wear"] = WearCurve(all_raw[i].wear_pct);
+        subscores["spare"] = SpareCurve(all_raw[i].spare_pct);
+        subscores["capacity"] = CapacityCurve(
+            all_raw[i].capacity_used_ratio);
+
+        subscores["disk_temp"] = TempCurve(
+            all_raw[i].disk_temp_c, kDiskTempLowC, kDiskTempHighC);
+        subscores["chassis_temp"] = TempCurve(
+            all_raw[i].chassis_temp_c,
+            kChassisTempLowC, kChassisTempHighC);
+        subscores["cpu_temp"] = TempCurve(
+            all_raw[i].cpu_temp_c, kCpuTempLowC, kCpuTempHighC);
+
+        subscores["aqu_sz"] = QueueCurve(all_raw[i].aqu_sz);
+        subscores["await"] = AwaitCurve(all_raw[i].await_ms);
+        subscores["util"] = UtilCurve(all_raw[i].util);
+
+        subscores["w_bw"] = BlendPerf(
+            TierScore(all_raw[i].w_bw_mbs, kWriteBwTiers), std::nullopt);
+        subscores["w_iops"] = BlendPerf(
+            TierScore(all_raw[i].w_iops, kWriteIopsTiers), std::nullopt);
+        subscores["w_lat"] = BlendPerf(
+            TierScore(all_raw[i].w_lat_ms, kWriteLatTiers), std::nullopt);
+        subscores["r_bw"] = BlendPerf(
+            TierScore(all_raw[i].r_bw_mbs, kReadBwTiers), std::nullopt);
+        subscores["r_iops"] = BlendPerf(
+            TierScore(all_raw[i].r_iops, kReadIopsTiers), std::nullopt);
+        subscores["r_lat"] = BlendPerf(
+            TierScore(all_raw[i].r_lat_ms, kReadLatTiers), std::nullopt);
+
+        all_subscores.push_back(subscores);
+    }
+
+    // Aggregate, smooth, and update state.
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (size_t i = 0; i < paths_.size(); ++i) {
+        const auto result = Aggregate(all_subscores[i]);
+        const double smoothed = smoothers_[i].Push(result.score);
+        scores_[i] = smoothed;
+        coverages_[i] = result.coverage;
+        disk_temps_[i] = all_raw[i].disk_temp_c;
+    }
+}
+
+// -----------------------------------------------------------------
+// Weight computation
+// -----------------------------------------------------------------
 
 std::vector<double> DiskRouter::WeightsLocked() const {
     std::vector<double> raw_weights(paths_.size(), 0.0);

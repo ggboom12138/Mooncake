@@ -8,12 +8,16 @@
 
 #include <atomic>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <random>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "disk_scorer/collector.h"
+#include "disk_scorer/scorer.h"
 
 namespace mooncake {
 
@@ -73,7 +77,7 @@ class DiskRouter {
 
     ~DiskRouter();
 
-    // Non-copyable, non-movable (owns a thread).
+    // Non-copyable, non-movable (owns a thread and collectors).
     DiskRouter(const DiskRouter&) = delete;
     DiskRouter& operator=(const DiskRouter&) = delete;
 
@@ -104,9 +108,17 @@ class DiskRouter {
    private:
     std::vector<double> WeightsLocked() const;
     void RunCollectionLoop();
+    void CollectAndScore();
 
     std::vector<std::string> paths_;
+    std::vector<std::string> devices_;
     DiskRouterConfig config_;
+
+    // One collector per disk.
+    std::vector<std::unique_ptr<MetricCollector>> collectors_;
+
+    // One smoothing chain per disk.
+    std::vector<Smoother> smoothers_;
 
     // Per-disk state, guarded by the mutex.
     mutable std::mutex mutex_;
