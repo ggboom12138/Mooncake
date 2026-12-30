@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-#include <ylt/util/ylt.hpp>
+#include <ylt/metric.hpp>
 
 #include "disk_scorer/collector.h"
 
@@ -64,7 +64,7 @@ class DiskScorerMetrics {
         ylt::metric::gauge_t coverage;
         ylt::metric::gauge_t route_weight;
         ylt::metric::gauge_t pick_weight;
-        ylt::metric::gauge_t sub_score;
+        ylt::metric::basic_dynamic_gauge<double, 2> sub_score;
 
         // --- Raw sensor gauges (19) ---
         ylt::metric::gauge_t raw_temp_c;

@@ -38,8 +38,7 @@ DiskScorerMetrics::PerDiskMetrics::PerDiskMetrics(
                   {{"path", path}, {"device", device}}),
       sub_score("mooncake_ssd_disk_sub_score",
                 "Sub-metric score [0, 1]; -1 = not measured",
-                {{"path", path}, {"device", device},
-                 {"metric", "unassigned"}}),
+                {"metric", "unassigned"}),
 
       // --- Raw sensor gauges (19) ---
       raw_temp_c("mooncake_ssd_raw_temp_c",
@@ -142,9 +141,6 @@ void DiskScorerMetrics::PublishScoring(
     // sub_score: 15 series per disk, one per sub-metric name.
     // For each sub-metric, set the score or -1 for not measured.
     // The "metric" label value identifies the sub-metric.
-    // Note: ylt gauge_t with a label map creates one series;
-    // we update all 15 names by constructing the gauge with
-    // different label values in a loop.
     static const std::vector<std::string> kSubMetricNames = {
         "wear", "spare", "capacity", "disk_temp", "chassis_temp",
         "cpu_temp", "aqu_sz", "await", "util",
@@ -154,12 +150,7 @@ void DiskScorerMetrics::PublishScoring(
         const double value =
             (it != sub_scores.end() && it->second.has_value())
                 ? *it->second : -1.0;
-        // Update the sub_score gauge for this metric label.
-        // The gauge was constructed with a "metric" label key;
-        // we need to update with the specific metric name.
-        // ylt supports updating labeled metrics by providing
-        // the full label map.
-        m.sub_score.update({{"metric", name}}, value);
+        m.sub_score.update({"metric", name}, value);
     }
 }
 
